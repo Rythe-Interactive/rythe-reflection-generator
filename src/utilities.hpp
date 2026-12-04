@@ -19,11 +19,6 @@ namespace rrg
         return "unknown"_sv;
     }
 
-    //inline void append_reconstructed_namespace(rsl::dynamic_string& contentBuffer, const CXType& type)
-    //{
-
-    //}
-
     inline void append_reconstructed_type_name(rsl::dynamic_string& contentBuffer, const CXType& type)
     {
         using namespace rsl::literals;

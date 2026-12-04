@@ -1,6 +1,5 @@
 #include "class_generator.hpp"
 
-#include "cx_string_view.hpp"
 #include "field_generator.hpp"
 #include "function_generator.hpp"
 #include "utilities.hpp"
@@ -42,7 +41,7 @@ namespace rrg
                 case CXCursor_ClassDecl:
                 case CXCursor_StructDecl:
                 {
-                    if (rsl::result<void> result = generate_class(context->contentBuffer, cursor); result.has_errors())
+                    if (rsl::result<void> result = generate_class_runtime_data(context->contentBuffer, cursor); result.has_errors())
                     {
                         context->result = result.propagate();
                         return CXChildVisit_Break;
@@ -74,7 +73,15 @@ namespace rrg
         }
     } // namespace
 
-    rsl::result<void> generate_class(rsl::dynamic_string& contentBuffer, CXCursor cursor)
+    rsl::result<void> generate_class_static_data(
+            [[maybe_unused]] rsl::dynamic_string& contentBuffer,
+            [[maybe_unused]] CXCursor cursor,
+            [[maybe_unused]] rsl::array_view<const cx_string_view> scopes)
+    {
+        return rsl::okay;
+    }
+
+    rsl::result<void> generate_class_runtime_data(rsl::dynamic_string& contentBuffer, CXCursor cursor)
     {
         contentBuffer.append(".add_type(\""_sv);
         contentBuffer.append(cx_string_view(clang_getCursorSpelling(cursor)).value());

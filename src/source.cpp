@@ -271,10 +271,10 @@ int main(int argc, char* argv[])
                         const rsl::content_hash content = rsl::end_content_hash(hashState);
                         intermediateFile = intermediatesPath /
                                 rsl::format("{}/{}/{}/{}/{}.rrg_ast",
-                                            content.value.u32[0],
-                                            content.value.u32[1],
-                                            content.value.u32[2],
-                                            content.value.u32[3],
+                                            content.value.data32[0],
+                                            content.value.data32[1],
+                                            content.value.data32[2],
+                                            content.value.data32[3],
                                             content.size);
 
                         //TODO(Glyn): track include tree and invalidate intermediate file when any file in the include tree changes
@@ -362,7 +362,6 @@ int main(int argc, char* argv[])
 
                 rsl::dynamic_string outputFileName = rsl::dynamic_string::from_view(fileView.filename());
                 rsl::linear_search_and_replace(outputFileName, '.', '_');
-                outputFileName.append(".hpp");
 
                 rfs::view outputFile;
                 if (outputMode == output_mode::individual)

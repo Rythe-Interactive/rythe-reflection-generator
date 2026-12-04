@@ -5,7 +5,7 @@ namespace test
 {
     struct [[rsl_reflect(rsl::dont_serialize)]] test_struct
     {
-        int value;
+        [[rsl_reflect(rsl::test_attribute)]] int value;
         int get_value() { return value; }
     };
 
@@ -15,16 +15,21 @@ namespace test
         {
         public:
             test_class() = default;
-            test_class(const test_struct& value)
+            [[rsl_reflect(rsl::test_attribute)]] test_class(const test_struct& value)
                 : m_value(value)
             {}
 
-            const test_struct& get_value(const int*, float) const noexcept { return m_value; }
+            [[rsl_reflect(rsl::test_attribute)]] const test_struct& get_value(const int*, float) const noexcept { return m_value; }
 
         private:
-            test_struct m_value;
+            [[rsl_reflect(rsl::test_attribute)]] test_struct m_value;
         };
     } // namespace test2
 
-    [[rsl_reflect()]] constexpr float globalVal = 0.567f;
+    [[rsl_reflect(rsl::test_attribute)]] constexpr float globalVal = 0.567f;
+        
+    [[rsl_reflect(rsl::test_attribute)]] constexpr float get_global_val() noexcept
+    {
+        return globalVal;
+    }
 } // namespace test
