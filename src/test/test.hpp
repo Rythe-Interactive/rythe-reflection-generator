@@ -3,7 +3,8 @@
 
 namespace test
 {
-    struct [[rsl_reflect(rsl::dont_serialize)]] test_struct
+    struct [[rsl_reflect(rsl::dont_serialize, rsl::override_type_id("AC6BE37D-36B1-08D0-8F9F-D40A3E682C95"), rsl::versioned_type("test::test_struct", 4ull))]]
+    test_struct_v4
     {
         [[rsl_reflect(rsl::test_attribute)]] int value;
         int get_value() { return value; }
@@ -15,14 +16,14 @@ namespace test
         {
         public:
             test_class() = default;
-            [[rsl_reflect(rsl::test_attribute)]] test_class(const test_struct& value)
+            [[rsl_reflect(rsl::test_attribute)]] test_class(const test_struct_v4& value)
                 : m_value(value)
             {}
 
-            [[rsl_reflect(rsl::test_attribute)]] const test_struct& get_value(const int*, float) const noexcept { return m_value; }
+            [[rsl_reflect(rsl::test_attribute)]] const test_struct_v4& get_value(const int*, float) const noexcept { return m_value; }
 
         private:
-            [[rsl_reflect(rsl::test_attribute)]] test_struct m_value;
+            [[rsl_reflect(rsl::test_attribute)]] test_struct_v4 m_value;
         };
     } // namespace test2
 
