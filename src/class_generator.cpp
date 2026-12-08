@@ -12,9 +12,9 @@ namespace rrg
 
     namespace
     {
-        bool handle_id_override_attribute(CXCursor cursor, rsl::dynamic_string& contentBuffer)
+        rsl::id128 get_type_id(CXCursor cursor, rsl::string_view fullName)
         {
-            const rsl::size_type contentBufferOffset = contentBuffer.size();
+            rsl::id128 result = rsl::zero_id_128;
             clang_visitChildren(
                     cursor,
                     [](CXCursor cursor, CXCursor, CXClientData ctx)
@@ -26,8 +26,7 @@ namespace rrg
                                 offset != rsl::npos)
                             {
                                 offset += 18ull;
-                                static_cast<rsl::dynamic_string*>(ctx)->append(
-                                        attribute.value().subview(offset, rsl::reverse_linear_search_not_eq(attribute.value(), ')') - offset));
+                                *static_cast<rsl::id128*>(ctx) = rsl::parse_id128(attribute.value().subview(offset, rsl::reverse_linear_search_not_eq(attribute.value(), ')') - offset));
                                 return CXChildVisit_Break;
                             }
                             return CXChildVisit_Continue;
@@ -35,9 +34,14 @@ namespace rrg
 
                         return CXChildVisit_Break;
                     },
-                    &contentBuffer);
+                    &result);
 
-            return contentBuffer.size() != contentBufferOffset;
+            if (result == rsl::zero_id_128)
+            {
+                return rsl::hash_content(fullName).value;
+            }
+
+            return result;
         }
 
         struct class_context
@@ -101,13 +105,120 @@ namespace rrg
 
             return CXChildVisit_Continue;
         }
+
+        rsl::result<rsl::id128>
+                calculate_signature_hash([[maybe_unused]] CXCursor cursor, signature_hash_cache& signatureHashCache)
+        {
+            struct signature_hash_context {
+                rsl::hash_state hashState;
+                signature_hash_cache& signatureHashCache;
+                rsl::result<void> result;
+            } signatureHashContext{ .hashState{}, .signatureHashCache = signatureHashCache };
+
+            clang_visitChildren(
+                    cursor,
+                    [](CXCursor cursor, CXCursor, CXClientData ctx)
+                    {
+                        signature_hash_context* context = static_cast<signature_hash_context*>(ctx);
+
+                        CXCursorKind kind = clang_getCursorKind(cursor);
+                        if (clang_isAttribute(kind))
+                        {
+                            const cx_string_view attribute(clang_getCursorSpelling(cursor));
+                            if (!attribute.value().is_empty() && attribute.value() != "rsl_reflect_attr"_sv)
+                            {
+                                rsl::append_content_hash(context->hashState, attribute.value());
+                            }
+                            return CXChildVisit_Continue;
+                        }
+
+                        switch (kind)
+                        {
+                            case CXCursor_FieldDecl:
+                            {
+                                const CXType fieldType = clang_getCursorType(cursor);
+                                const CXType unqualifiedType = clang_getUnqualifiedType(fieldType);
+
+                                if (unqualifiedType.kind >= CXType_FirstBuiltin && unqualifiedType.kind <= CXType_LastBuiltin)
+                                {
+                                    rsl::append_content_hash(context->hashState, cx_string_view(clang_getTypeSpelling(fieldType)).value());
+                                }
+
+                                clang_visitChildren(
+                                        cursor,
+                                        [](CXCursor cursor, CXCursor, CXClientData ctx)
+                                        {
+                                            if (clang_isAttribute(clang_getCursorKind(cursor)))
+                                            {
+                                                const cx_string_view attribute(clang_getCursorSpelling(cursor));
+                                                if (!attribute.value().is_empty() && attribute.value() != "rsl_reflect_attr"_sv)
+                                                {
+                                                    rsl::append_content_hash(*static_cast<rsl::hash_state*>(ctx), attribute.value());
+                                                }
+                                            }
+                                            return CXChildVisit_Continue;
+                                        },
+                                        &context->hashState);
+                                break;
+                            }
+                            default: break;
+                        }
+
+                        return CXChildVisit_Continue;
+                    },
+                    &signatureHashContext);
+
+            if (signatureHashContext.result.has_errors())
+            {
+                return signatureHashContext.result.propagate();
+            }
+
+            return rsl::end_content_hash(signatureHashContext.hashState).value;
+        }
     } // namespace
 
     rsl::result<void> generate_class_static_data(
-            [[maybe_unused]] rsl::dynamic_string& contentBuffer,
-            [[maybe_unused]] CXCursor cursor,
-            [[maybe_unused]] rsl::array_view<const cx_string_view> scopes)
+            rsl::dynamic_string& contentBuffer,
+            CXCursor cursor,
+            rsl::array_view<const cx_string_view> scopes,
+            signature_hash_cache& signatureHashCache)
     {
+        struct nested_struct_context {
+            rsl::dynamic_string& contentBuffer;
+            rsl::array_view<const cx_string_view> scopes;
+            signature_hash_cache& signatureHashCache;
+            rsl::result<void> result;
+        } nestedStructContext{ .contentBuffer = contentBuffer, .scopes = scopes, .signatureHashCache = signatureHashCache };
+        clang_visitChildren(
+                cursor,
+                [](CXCursor cursor, CXCursor, CXClientData ctx)
+                {
+                    CXCursorKind kind = clang_getCursorKind(cursor);
+                    if (kind == CXCursor_ClassDecl || kind == CXCursor_StructDecl)
+                    {
+                        nested_struct_context* nestedStructContext = static_cast<nested_struct_context*>(ctx);
+
+                        if (rsl::result<void> result = generate_class_static_data(
+                                    nestedStructContext->contentBuffer,
+                                    cursor,
+                                    nestedStructContext->scopes,
+                                    nestedStructContext->signatureHashCache);
+                            result.has_errors())
+                        {
+                            nestedStructContext->result = result.propagate();
+                            return CXChildVisit_Break;
+                        }
+                    }
+
+                    return CXChildVisit_Continue;
+                },
+                &nestedStructContext);
+
+        if (nestedStructContext.result.has_errors())
+        {
+            return nestedStructContext.result.propagate();
+        }
+
         contentBuffer.append("struct type_info<::"_sv);
         append_reconstructed_type_name(contentBuffer, clang_getCursorType(cursor), false);
 
@@ -128,32 +239,65 @@ namespace rrg
         contentBuffer.append("ull;constexpr static uint64 version="_sv);
         rsl::format_to(contentBuffer, "{}", version);
         contentBuffer.append("ull;constexpr static id128 type_id=\""_sv);
-        if (!handle_id_override_attribute(cursor, contentBuffer))
-        {
-            const rsl::content_hash fullNameHash128 = rsl::hash_content(fullName.view());
-            rsl::format_to(
-                    contentBuffer,
-                    "{:X}{:X}{:X}{:X}-{:X}{:X}-{:X}{:X}-{:X}{:X}-{:X}{:X}{:X}{:X}{:X}{:X}",
-                    fullNameHash128.value.data8[0],
-                    fullNameHash128.value.data8[1],
-                    fullNameHash128.value.data8[2],
-                    fullNameHash128.value.data8[3],
-                    fullNameHash128.value.data8[4],
-                    fullNameHash128.value.data8[5],
-                    fullNameHash128.value.data8[6],
-                    fullNameHash128.value.data8[7],
-                    fullNameHash128.value.data8[8],
-                    fullNameHash128.value.data8[9],
-                    fullNameHash128.value.data8[10],
-                    fullNameHash128.value.data8[11],
-                    fullNameHash128.value.data8[12],
-                    fullNameHash128.value.data8[13],
-                    fullNameHash128.value.data8[14],
-                    fullNameHash128.value.data8[15]);
-        }
+
+        rsl::id128 typeId = get_type_id(cursor, fullName);
+        rsl::format_to(
+                contentBuffer,
+                "{:02X}{:02X}{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}",
+                typeId.data8[0],
+                typeId.data8[1],
+                typeId.data8[2],
+                typeId.data8[3],
+                typeId.data8[4],
+                typeId.data8[5],
+                typeId.data8[6],
+                typeId.data8[7],
+                typeId.data8[8],
+                typeId.data8[9],
+                typeId.data8[10],
+                typeId.data8[11],
+                typeId.data8[12],
+                typeId.data8[13],
+                typeId.data8[14],
+                typeId.data8[15]);
+
         contentBuffer.append("\"_id128;constexpr static id128 type_signature=\""_sv);
-        contentBuffer.append("FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF"_sv);
-        contentBuffer.append("\"_id128;"_sv);
+
+        rsl::id128 signatureHash;
+        if (const rsl::id128* cachedHash = signatureHashCache.find({ .typeId = typeId, .version = version }); cachedHash != nullptr)
+        {
+            signatureHash = *cachedHash;
+        }
+        else
+        {
+            rsl::result<rsl::id128> signatureResult = calculate_signature_hash(cursor, signatureHashCache);
+            if (signatureResult.has_errors())
+            {
+                return signatureResult.propagate();
+            }
+            signatureHash = signatureResult.value();
+        }
+
+        rsl::format_to(
+                contentBuffer,
+                "{:02X}{:02X}{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}\"_id128;",
+                signatureHash.data8[0],
+                signatureHash.data8[1],
+                signatureHash.data8[2],
+                signatureHash.data8[3],
+                signatureHash.data8[4],
+                signatureHash.data8[5],
+                signatureHash.data8[6],
+                signatureHash.data8[7],
+                signatureHash.data8[8],
+                signatureHash.data8[9],
+                signatureHash.data8[10],
+                signatureHash.data8[11],
+                signatureHash.data8[12],
+                signatureHash.data8[13],
+                signatureHash.data8[14],
+                signatureHash.data8[15]);
+
         contentBuffer.append("};"_sv);
         return rsl::okay;
     }

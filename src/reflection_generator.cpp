@@ -45,6 +45,7 @@ namespace rrg
                 rsl::dynamic_string& contentBuffer;
                 rsl::result<void> result;
                 rsl::dynamic_array<cx_string_view>& scopes;
+                signature_hash_cache signatureHashCache;
             };
 
             CXChildVisitResult visit_translation_unit(CXCursor cursor, rsl::pointer<generator_context> context)
@@ -63,7 +64,7 @@ namespace rrg
                     {
                         if (has_reflect_attribute(cursor))
                         {
-                            if (rsl::result<void> result = generate_class_static_data(context->contentBuffer, cursor, context->scopes); result.has_errors())
+                            if (rsl::result<void> result = generate_class_static_data(context->contentBuffer, cursor, context->scopes, context->signatureHashCache); result.has_errors())
                             {
                                 context->result = result.propagate();
                                 return CXChildVisit_Break;

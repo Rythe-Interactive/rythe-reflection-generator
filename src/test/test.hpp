@@ -22,8 +22,14 @@ namespace test
 
             [[rsl_reflect(rsl::test_attribute)]] const test_struct_v4& get_value(const int*, float) const noexcept { return m_value; }
 
+            struct [[rsl_reflect(rsl::test_attribute)]] nested_struct
+            {
+                int value;
+            };
+
         private:
             [[rsl_reflect(rsl::test_attribute)]] test_struct_v4 m_value;
+            [[rsl_reflect(rsl::test_attribute)]] nested_struct m_otherValue;
         };
     } // namespace test2
 
