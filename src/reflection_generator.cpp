@@ -43,9 +43,9 @@ namespace rrg
             struct generator_context
             {
                 rsl::dynamic_string& contentBuffer;
-                rsl::result<void> result;
+                rsl::result<void> result{};
                 rsl::dynamic_array<cx_string_view>& scopes;
-                signature_hash_cache signatureHashCache;
+                signature_hash_cache signatureHashCache{};
             };
 
             CXChildVisitResult visit_translation_unit(CXCursor cursor, rsl::pointer<generator_context> context)

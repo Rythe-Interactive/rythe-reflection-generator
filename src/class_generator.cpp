@@ -12,9 +12,22 @@ namespace rrg
 
     namespace
     {
-        rsl::id128 get_type_id(CXCursor cursor, rsl::string_view fullName)
+        struct type_id_info
         {
-            rsl::id128 result = rsl::zero_id_128;
+            rsl::id128 typeId;
+            rsl::uint64 version = 0ull;
+            rsl::dynamic_string fullName;
+        };
+
+        rsl::result<type_id_info> get_type_id_info(CXCursor cursor)
+        {
+            type_id_info result{};
+            append_reconstructed_type_name(result.fullName, clang_getCursorType(cursor), true, &result.version);
+            if (result.version == static_cast<rsl::uint64>(-1ll))
+            {
+                return rsl::make_error(rsl::parse_error::invalid_string);
+            }
+
             clang_visitChildren(
                     cursor,
                     [](CXCursor cursor, CXCursor, CXClientData ctx)
@@ -34,11 +47,11 @@ namespace rrg
 
                         return CXChildVisit_Break;
                     },
-                    &result);
+                    &result.typeId);
 
-            if (result == rsl::zero_id_128)
+            if (result.typeId == rsl::zero_id_128)
             {
-                return rsl::hash_content(fullName).value;
+                result.typeId = rsl::hash_content(result.fullName.view()).value;
             }
 
             return result;
@@ -50,7 +63,7 @@ namespace rrg
             rsl::result<void> result;
         };
 
-        CXChildVisitResult visit_members(CXCursor cursor, rsl::pointer<class_context> context)
+        [[maybe_unused]] CXChildVisitResult visit_members(CXCursor cursor, rsl::pointer<class_context> context)
         {
             CXCursorKind kind = clang_getCursorKind(cursor);
 
@@ -106,13 +119,12 @@ namespace rrg
             return CXChildVisit_Continue;
         }
 
-        rsl::result<rsl::id128>
-                calculate_signature_hash([[maybe_unused]] CXCursor cursor, signature_hash_cache& signatureHashCache)
+        rsl::result<rsl::id128> calculate_signature_hash(CXCursor cursor, signature_hash_cache& signatureHashCache)
         {
             struct signature_hash_context {
                 rsl::hash_state hashState;
                 signature_hash_cache& signatureHashCache;
-                rsl::result<void> result;
+                rsl::result<void> result{};
             } signatureHashContext{ .hashState{}, .signatureHashCache = signatureHashCache };
 
             clang_visitChildren(
@@ -142,6 +154,40 @@ namespace rrg
                                 if (unqualifiedType.kind >= CXType_FirstBuiltin && unqualifiedType.kind <= CXType_LastBuiltin)
                                 {
                                     rsl::append_content_hash(context->hashState, cx_string_view(clang_getTypeSpelling(fieldType)).value());
+                                }
+                                else
+                                {
+                                    rsl::result<type_id_info> typeIdInfoResult = get_type_id_info(cursor);
+                                    if (typeIdInfoResult.has_errors())
+                                    {
+                                        context->result = typeIdInfoResult.propagate();
+                                        return CXChildVisit_Break;
+                                    }
+
+                                    auto& [typeId, version, fullName] = typeIdInfoResult.value();
+
+                                    rsl::id128 signatureHash;
+                                    if (const rsl::id128* cachedHash =
+                                                context->signatureHashCache.find({ .typeId = typeId, .version = version });
+                                        cachedHash != nullptr)
+                                    {
+                                        signatureHash = *cachedHash;
+                                    }
+                                    else
+                                    {
+                                        rsl::result<rsl::id128> signatureResult =
+                                                calculate_signature_hash(cursor, context->signatureHashCache);
+                                        if (signatureResult.has_errors())
+                                        {
+                                            context->result = signatureResult.propagate();
+                                            return CXChildVisit_Break;
+                                        }
+                                        signatureHash = signatureResult.value();
+
+                                        context->signatureHashCache.emplace({ .typeId = typeId, .version = version }, signatureHash);
+                                    }
+
+                                    rsl::append_content_hash(context->hashState, rsl::get_byte_view(signatureHash));
                                 }
 
                                 clang_visitChildren(
@@ -187,7 +233,7 @@ namespace rrg
             rsl::dynamic_string& contentBuffer;
             rsl::array_view<const cx_string_view> scopes;
             signature_hash_cache& signatureHashCache;
-            rsl::result<void> result;
+            rsl::result<void> result{};
         } nestedStructContext{ .contentBuffer = contentBuffer, .scopes = scopes, .signatureHashCache = signatureHashCache };
         clang_visitChildren(
                 cursor,
@@ -219,15 +265,31 @@ namespace rrg
             return nestedStructContext.result.propagate();
         }
 
-        contentBuffer.append("struct type_info<::"_sv);
+        contentBuffer.append("template<>struct type_info<::"_sv);
         append_reconstructed_type_name(contentBuffer, clang_getCursorType(cursor), false);
 
-        rsl::dynamic_string fullName;
-        rsl::uint64 version = 0ull;
-        append_reconstructed_type_name(fullName, clang_getCursorType(cursor), true, &version);
-        if (version == static_cast<rsl::uint64>(-1ll))
+        rsl::result<type_id_info> typeIdInfoResult = get_type_id_info(cursor);
+        if (typeIdInfoResult.has_errors())
         {
-            return rsl::make_error(rsl::parse_error::invalid_string);
+            return typeIdInfoResult.propagate();
+        }
+
+        auto& [typeId, version, fullName] = typeIdInfoResult.value();
+
+        rsl::id128 signatureHash;
+        if (const rsl::id128* cachedHash = signatureHashCache.find({ .typeId = typeId, .version = version }); cachedHash != nullptr)
+        {
+            signatureHash = *cachedHash;
+        }
+        else
+        {
+            rsl::result<rsl::id128> signatureResult = calculate_signature_hash(cursor, signatureHashCache);
+            if (signatureResult.has_errors())
+            {
+                return signatureResult.propagate();
+            }
+            signatureHash = signatureResult.value();
+            signatureHashCache.emplace({ .typeId = typeId, .version = version }, signatureHash);
         }
 
         contentBuffer.append(">{constexpr static constexpr_string name=\""_sv);
@@ -238,12 +300,10 @@ namespace rrg
         rsl::format_to(contentBuffer, "{:X}", rsl::hash_string(fullName));
         contentBuffer.append("ull;constexpr static uint64 version="_sv);
         rsl::format_to(contentBuffer, "{}", version);
-        contentBuffer.append("ull;constexpr static id128 type_id=\""_sv);
-
-        rsl::id128 typeId = get_type_id(cursor, fullName);
+        contentBuffer.append("ull;constexpr static id128 type_id="_sv);
         rsl::format_to(
                 contentBuffer,
-                "{:02X}{:02X}{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}",
+                "\"{:02X}{:02X}{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}\"_id128;",
                 typeId.data8[0],
                 typeId.data8[1],
                 typeId.data8[2],
@@ -261,26 +321,10 @@ namespace rrg
                 typeId.data8[14],
                 typeId.data8[15]);
 
-        contentBuffer.append("\"_id128;constexpr static id128 type_signature=\""_sv);
-
-        rsl::id128 signatureHash;
-        if (const rsl::id128* cachedHash = signatureHashCache.find({ .typeId = typeId, .version = version }); cachedHash != nullptr)
-        {
-            signatureHash = *cachedHash;
-        }
-        else
-        {
-            rsl::result<rsl::id128> signatureResult = calculate_signature_hash(cursor, signatureHashCache);
-            if (signatureResult.has_errors())
-            {
-                return signatureResult.propagate();
-            }
-            signatureHash = signatureResult.value();
-        }
-
+        contentBuffer.append("constexpr static id128 type_signature="_sv);
         rsl::format_to(
                 contentBuffer,
-                "{:02X}{:02X}{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}\"_id128;",
+                "\"{:02X}{:02X}{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}\"_id128;",
                 signatureHash.data8[0],
                 signatureHash.data8[1],
                 signatureHash.data8[2],
