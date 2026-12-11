@@ -188,6 +188,7 @@ namespace rrg
             struct generator_context
             {
                 rsl::dynamic_string& contentBuffer;
+                rsl::dynamic_string& staticDataStorageBuffer;
                 rsl::result<void> result;
                 rsl::dynamic_array<scope>& scopes;
             };
@@ -218,7 +219,11 @@ namespace rrg
                 contentBuffer.append("\"_sv)"_sv);
             }
 
-            void generate_field(rsl::dynamic_string& contentBuffer, CXCursor cursor, rsl::array_view<scope> scopes)
+            void generate_field(
+                    rsl::dynamic_string& contentBuffer,
+                    rsl::dynamic_string& staticDataStorageBuffer,
+                    CXCursor cursor,
+                    rsl::array_view<scope> scopes)
             {
                 contentBuffer.append(".add_field<"_sv);
                 append_reconstructed_type_name(contentBuffer, clang_getCursorType(cursor));
@@ -232,11 +237,8 @@ namespace rrg
                     contentBuffer.append("::");
                 }
                 contentBuffer.append(fieldName.value());
-                contentBuffer.append(",{"_sv);
-                clang_visitChildren(cursor, [](CXCursor cursor, CXCursor, CXClientData ctx) {
-                    return visit_attributes(cursor, *static_cast<rsl::dynamic_string*>(ctx));
-                }, &contentBuffer);
-                contentBuffer.append('}');
+                contentBuffer.append(',');
+                generate_attribute_static_data(cursor, contentBuffer, staticDataStorageBuffer);
 
                 const CX_CXXAccessSpecifier accessSpecifier = clang_getCXXAccessSpecifier(cursor);
                 if (accessSpecifier != CX_CXXAccessSpecifier::CX_CXXInvalidAccessSpecifier)
@@ -249,7 +251,11 @@ namespace rrg
                 contentBuffer.append(')');
             }
 
-            void generate_function(rsl::dynamic_string& contentBuffer, CXCursor cursor, rsl::array_view<scope> scopes)
+            void generate_function(
+                    rsl::dynamic_string& contentBuffer,
+                    rsl::dynamic_string& staticDataStorageBuffer,
+                    CXCursor cursor,
+                    rsl::array_view<scope> scopes)
             {
                 contentBuffer.append(".add_function<"_sv);
                 append_reconstructed_type_name(contentBuffer, clang_getCursorType(cursor));
@@ -263,11 +269,8 @@ namespace rrg
                     contentBuffer.append("::");
                 }
                 contentBuffer.append(functionName.value());
-                contentBuffer.append(",{"_sv);
-                clang_visitChildren(cursor, [](CXCursor cursor, CXCursor, CXClientData ctx) {
-                    return visit_attributes(cursor, *static_cast<rsl::dynamic_string*>(ctx));
-                }, &contentBuffer);
-                contentBuffer.append('}');
+                contentBuffer.append(',');
+                generate_attribute_static_data(cursor, contentBuffer, staticDataStorageBuffer);
 
                 const CX_CXXAccessSpecifier accessSpecifier = clang_getCXXAccessSpecifier(cursor);
                 if (accessSpecifier != CX_CXXAccessSpecifier::CX_CXXInvalidAccessSpecifier)
@@ -307,7 +310,7 @@ namespace rrg
                         if (has_reflect_attribute(cursor))
                         {
                             generate_scopes(context->contentBuffer, context->scopes);
-                            generate_field(context->contentBuffer, cursor, context->scopes);
+                            generate_field(context->contentBuffer, context->staticDataStorageBuffer, cursor, context->scopes);
                         }
                         break;
                     }
@@ -316,7 +319,7 @@ namespace rrg
                         if (has_reflect_attribute(cursor))
                         {
                             generate_scopes(context->contentBuffer, context->scopes);
-                            generate_function(context->contentBuffer, cursor, context->scopes);
+                            generate_function(context->contentBuffer, context->staticDataStorageBuffer, cursor, context->scopes);
                         }
                         break;
                     }
@@ -356,7 +359,7 @@ namespace rrg
                 rsl::format_to(
                         contentBuffer,
                         "#include<rsl/reflection>\n#include\"{}\"\nnamespace rythe::reflection{{void "
-                        "report_reflection_data(rrfl::reflection_registry&registry){{using namespace rsl::literals;registry",
+                        "report_reflection_data(rrfl::reflection_registry&registry){{using namespace rsl::literals;using namespace rsl;",
                         outputFile.filename());
             }
         } // namespace runtime_data
@@ -387,9 +390,10 @@ namespace rrg
                 return result.propagate();
             }
 
+            rsl::dynamic_string translationUnitContentBuffer = rsl::dynamic_string::from_view("registry"_sv);
             rsl::dynamic_array<runtime_data::scope> scopes;
             scopes.reserve(4ull);
-            runtime_data::generator_context context{ .contentBuffer = contentBuffer, .result = {}, .scopes = scopes };
+            runtime_data::generator_context context{ .contentBuffer = translationUnitContentBuffer, .staticDataStorageBuffer = contentBuffer, .result = {}, .scopes = scopes };
             clang_visitChildren(cursor, [](CXCursor cursor, CXCursor, CXClientData ctx) {
                 return runtime_data::visit_translation_unit(cursor, { static_cast<runtime_data::generator_context*>(ctx) });
             }, &context);
@@ -399,7 +403,8 @@ namespace rrg
                 return context.result.propagate();
             }
 
-            contentBuffer += ";}}"_sv;
+            contentBuffer.append(translationUnitContentBuffer);
+            contentBuffer.append(";}}"_sv);
 
             if (rsl::result<void> result = outputFile.write(contentBuffer.view()); result.has_errors())
             {

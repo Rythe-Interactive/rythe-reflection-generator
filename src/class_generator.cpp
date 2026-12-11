@@ -10,6 +10,79 @@ namespace rrg
 {
     using namespace rsl::literals;
 
+    void generate_attribute_static_data(CXCursor cursor, rsl::dynamic_string& contentBuffer, rsl::dynamic_string& staticDataStorageBuffer)
+    {
+        struct attribute_data_context
+        {
+            rsl::dynamic_string& staticDataStorageBuffer;
+            const cx_string_view parentSpelling;
+            rsl::dynamic_string attributeArrayBuffer{};
+            rsl::size_type attributeIndex = 0ull;
+        } attributeDataContext{
+            .staticDataStorageBuffer = staticDataStorageBuffer,
+            .parentSpelling = cx_string_view(clang_getCursorSpelling(cursor)),
+        };
+
+        clang_visitChildren(
+                cursor,
+                [](CXCursor cursor, CXCursor, CXClientData ctx)
+        {
+            if (clang_isAttribute(clang_getCursorKind(cursor)))
+            {
+                attribute_data_context* context = static_cast<attribute_data_context*>(ctx);
+                const cx_string_view attribute(clang_getCursorSpelling(cursor));
+                if (!attribute.value().is_empty() && attribute.value() != "rsl_reflect_attr"_sv)
+                {
+                    rsl::string_view attributeType = attribute.value();
+                    rsl::string_view attributePostFix = "{}"_sv;
+                    if (attributeType.back() == ')')
+                    {
+                        attributeType = attributeType.subview(0, rsl::reverse_linear_search(attributeType, '('));
+                        attributePostFix = ""_sv;
+                    }
+
+                    rsl::dynamic_string staticStorageName;
+                    rsl::format_to(staticStorageName, "{}_attrib{}", context->parentSpelling.value(), context->attributeIndex);
+
+                    rsl::format_to(
+                            context->staticDataStorageBuffer,
+                            "constexpr static {} {}={}{};",
+                            attributeType,
+                            staticStorageName,
+                            attribute.value(),
+                            attributePostFix);
+
+                    rsl::format_to(
+                            context->attributeArrayBuffer,
+                            "{{.type_id=\"{}\"_id128,.data=&{},.accessor=rfl::make_attribute_accessor<{}>(),}},",
+                            rsl::hash_content(attributeType).value,
+                            staticStorageName,
+                            attributeType);
+
+                    ++context->attributeIndex;
+                }
+            }
+            return CXChildVisit_Continue;
+        },
+                &attributeDataContext);
+
+        if (attributeDataContext.attributeIndex != 0ull)
+        {
+            rsl::format_to(contentBuffer, "{}_attributes", attributeDataContext.parentSpelling.value());
+
+            rsl::format_to(
+                    staticDataStorageBuffer,
+                    "constexpr static rfl::attribute_data {}_attributes[] = {{",
+                    attributeDataContext.parentSpelling.value());
+            staticDataStorageBuffer.append(attributeDataContext.attributeArrayBuffer);
+            staticDataStorageBuffer.append("};"_sv);
+        }
+        else
+        {
+            contentBuffer.append("{}"_sv);
+        }
+    }
+
     namespace
     {
         struct type_id_info
@@ -57,80 +130,6 @@ namespace rrg
             return result;
         }
 
-        void generate_attribute_data(CXCursor cursor, rsl::dynamic_string& contentBuffer, rsl::dynamic_string& staticDataStorageBuffer)
-        {
-            struct attribute_data_context {
-                rsl::dynamic_string& staticDataStorageBuffer;
-                const cx_string_view parentSpelling;
-                rsl::dynamic_string attributeArrayBuffer{};
-                rsl::size_type attributeIndex = 0ull;
-            } attributeDataContext{
-                .staticDataStorageBuffer = staticDataStorageBuffer,
-                .parentSpelling = cx_string_view(clang_getCursorSpelling(cursor)),
-            };
-
-            clang_visitChildren(
-                    cursor,
-                    [](CXCursor cursor, CXCursor, CXClientData ctx)
-                    {
-                        if (clang_isAttribute(clang_getCursorKind(cursor)))
-                        {
-                            attribute_data_context* context = static_cast<attribute_data_context*>(ctx);
-                            const cx_string_view attribute(clang_getCursorSpelling(cursor));
-                            if (!attribute.value().is_empty() && attribute.value() != "rsl_reflect_attr"_sv)
-                            {
-                                rsl::string_view attributeType = attribute.value();
-                                rsl::string_view attributePostFix = "{}"_sv;
-                                if (attributeType.back() == ')')
-                                {
-                                    attributeType = attributeType.subview(0, rsl::reverse_linear_search(attributeType, '('));
-                                    attributePostFix = ""_sv;
-                                }
-
-                                rsl::dynamic_string staticStorageName;
-                                rsl::format_to(
-                                        staticStorageName, "{}_attrib{}", context->parentSpelling.value(), context->attributeIndex);
-
-                                rsl::format_to(
-                                        context->staticDataStorageBuffer,
-                                        "constexpr static {} {}={}{};",
-                                        attributeType,
-                                        staticStorageName,
-                                        attribute.value(),
-                                        attributePostFix);
-
-                                rsl::format_to(
-                                        context->attributeArrayBuffer,
-                                        "{{.type_id=\"{}\"_id128,.data=&{},.accessor=rfl::make_attribute_accessor<{}>(),}},",
-                                        rsl::hash_content(attributeType).value,
-                                        staticStorageName,
-                                        attributeType
-                                    );
-
-                                ++context->attributeIndex;
-                            }
-                        }
-                        return CXChildVisit_Continue;
-                    },
-                    &attributeDataContext);
-
-            if (attributeDataContext.attributeIndex != 0ull)
-            {
-                rsl::format_to(contentBuffer, "{}_attributes", attributeDataContext.parentSpelling.value());
-
-                rsl::format_to(
-                        staticDataStorageBuffer,
-                        "constexpr static rfl::attribute_data {}_attributes[] = {{",
-                        attributeDataContext.parentSpelling.value());
-                staticDataStorageBuffer.append(attributeDataContext.attributeArrayBuffer);
-                staticDataStorageBuffer.append("};"_sv);
-            }
-            else
-            {
-                contentBuffer.append("{}"_sv);
-            }
-        }
-
         void generate_data_members(CXCursor cursor, rsl::dynamic_string& contentBuffer, rsl::dynamic_string& staticDataStorageBuffer, rsl::dynamic_string& privateMemberAccessorsBuffer)
         {
             struct data_members_context
@@ -153,7 +152,7 @@ namespace rrg
                             const cx_string_view fieldName(clang_getCursorSpelling(cursor));
                             context->fieldsArrayBuffer.append(fieldName.value());
                             context->fieldsArrayBuffer.append("\"_sv,.attributes="_sv);
-                            generate_attribute_data(cursor, context->fieldsArrayBuffer, context->staticDataStorageBuffer);
+                            generate_attribute_static_data(cursor, context->fieldsArrayBuffer, context->staticDataStorageBuffer);
                             context->fieldsArrayBuffer.append(","_sv);
 
                             const CX_CXXAccessSpecifier accessSpecifier = clang_getCXXAccessSpecifier(cursor);
@@ -235,7 +234,7 @@ namespace rrg
                             const cx_string_view functionName(clang_getCursorSpelling(cursor));
                             context->functionsArrayBuffer.append(functionName.value());
                             context->functionsArrayBuffer.append("\"_sv,.attributes="_sv);
-                            generate_attribute_data(cursor, context->functionsArrayBuffer, context->staticDataStorageBuffer);
+                            generate_attribute_static_data(cursor, context->functionsArrayBuffer, context->staticDataStorageBuffer);
                             context->functionsArrayBuffer.append(","_sv);
 
                             const CX_CXXAccessSpecifier accessSpecifier = clang_getCXXAccessSpecifier(cursor);
@@ -484,7 +483,7 @@ namespace rrg
         rsl::format_to(classContentBuffer, "constexpr static id128 type_signature=\"{}\"_id128;", signatureHash);
 
         classContentBuffer.append("constexpr static array_view<const rrfl::attribute_data> attributes="_sv);
-        generate_attribute_data(cursor, classContentBuffer, classDataBuffer);
+        generate_attribute_static_data(cursor, classContentBuffer, classDataBuffer);
         classContentBuffer.append(";constexpr static array_view<const rrfl::data_member> fields="_sv);
         generate_data_members(cursor, classContentBuffer, classDataBuffer, contentBuffer);
         classContentBuffer.append(";constexpr static array_view<const rrfl::member_function> functions="_sv);

@@ -18,6 +18,8 @@ namespace rrg
         return lhs.typeId == rhs.typeId && lhs.version == rhs.version;
     }
 
+    void generate_attribute_static_data(CXCursor cursor, rsl::dynamic_string& contentBuffer, rsl::dynamic_string& staticDataStorageBuffer);
+
     using signature_hash_cache = rsl::dynamic_map<type_id, rsl::id128>;
 
     rsl::result<void> generate_class_static_data(
