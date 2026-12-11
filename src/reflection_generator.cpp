@@ -225,9 +225,7 @@ namespace rrg
                     CXCursor cursor,
                     rsl::array_view<scope> scopes)
             {
-                contentBuffer.append(".add_field<"_sv);
-                append_reconstructed_type_name(contentBuffer, clang_getCursorType(cursor));
-                contentBuffer.append(">(\""_sv);
+                contentBuffer.append(".add_field(\""_sv);
                 const cx_string_view fieldName(clang_getCursorSpelling(cursor));
                 contentBuffer.append(fieldName.value());
                 contentBuffer.append("\"_sv,&::");
@@ -257,9 +255,7 @@ namespace rrg
                     CXCursor cursor,
                     rsl::array_view<scope> scopes)
             {
-                contentBuffer.append(".add_function<"_sv);
-                append_reconstructed_type_name(contentBuffer, clang_getCursorType(cursor));
-                contentBuffer.append(">(\""_sv);
+                contentBuffer.append(".add_function(\""_sv);
                 const cx_string_view functionName(clang_getCursorSpelling(cursor));
                 contentBuffer.append(functionName.value());
                 contentBuffer.append("\"_sv,&::");

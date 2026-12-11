@@ -225,7 +225,7 @@ namespace rrg
 
             clang_visitChildren(
                     cursor,
-                    [](CXCursor cursor, CXCursor, CXClientData ctx)
+                    [](CXCursor cursor, CXCursor parentCursor, CXClientData ctx)
                     {
                         if (clang_getCursorKind(cursor) == CXCursor_CXXMethod)
                         {
@@ -245,33 +245,57 @@ namespace rrg
                                 context->functionsArrayBuffer.append("_access,"_sv);
                             }
 
-                            //if (accessSpecifier == CX_CXXPrivate || accessSpecifier == CX_CXXProtected)
-                            //{
-                            //    rsl::dynamic_string fullParentName;
-                            //    append_reconstructed_type_name(fullParentName, clang_getCursorType(parentCursor), false);
-                            //    rsl::dynamic_string privateAccessorName =
-                            //            rsl::join_strings_with(rsl::split_string_at(fullParentName, ':', true), '_') + '_' +
-                            //            fieldName.value();
+                            if (accessSpecifier == CX_CXXPrivate || accessSpecifier == CX_CXXProtected)
+                            {
+                                rsl::dynamic_string fullParentName;
+                                append_reconstructed_type_name(fullParentName, clang_getCursorType(parentCursor), false);
+                                rsl::dynamic_string privateAccessorName =
+                                        rsl::join_strings_with(rsl::split_string_at(fullParentName, ':', true), '_') + '_' +
+                                        functionName.value();
 
-                            //    format_to(context->privateMemberAccessorsBuffer,
-                            //            "template<>struct rfl::internal::private_accessor<&::{}::{}>::accessor{{friend reference_any "
-                            //            "get_{}(reference_any obj){{return "
-                            //            "make_reference_any(obj.cast<{}>()->*memberPtr);}}}};reference_any "
-                            //            "rfl::internal::get_{}(reference_any);",
-                            //            fullParentName, fieldName.value(), privateAccessorName, fullParentName, privateAccessorName);
-                            //    format_to(
-                            //            context->functionsArrayBuffer,
-                            //            ".accessor=rfl::make_data_member_accessor<&rfl::internal::get_{}>(),}},",
-                            //            privateAccessorName);
-                            //}
-                            //else
-                            //{
-                            //    context->functionsArrayBuffer.append(".accessor=rfl::make_data_member_accessor<&::"_sv);
-                            //    append_reconstructed_type_name(
-                            //            context->functionsArrayBuffer, clang_getCursorType(parentCursor), false);
-                            //    format_to(context->functionsArrayBuffer, "::{}>(),}},", fieldName.value());
-                            //}
-                            context->functionsArrayBuffer.append("},"_sv);
+                                
+                                const CXType functionType = clang_getCursorType(cursor);
+                                const int numArgs = clang_getNumArgTypes(functionType);
+                                format_to(context->privateMemberAccessorsBuffer,
+                                        "template<>struct rfl::internal::private_accessor<&::{}::{}>::accessor{{friend reference_any "
+                                        "invoke_{}(reference_any obj, array_view<reference_any>{}){{return "
+                                        "make_reference_any((obj.cast<{}>()->*memberPtr)(",
+                                        fullParentName,
+                                        functionName.value(),
+                                        privateAccessorName,
+                                        numArgs == 0 ? ""_sv : " params"_sv,
+                                        fullParentName);
+                                                                
+                                for (int i = 0; i < numArgs; ++i)
+                                {
+                                    format_to(context->privateMemberAccessorsBuffer, "*params[{}].cast<", i);
+                                    append_reconstructed_type_name(
+                                            context->privateMemberAccessorsBuffer, clang_getArgType(functionType, i));
+                                    context->privateMemberAccessorsBuffer.append(">()"_sv);
+
+                                    if (i != (numArgs - 1))
+                                    {
+                                        context->privateMemberAccessorsBuffer.append(',');
+                                    }
+                                }
+
+                                format_to(
+                                        context->privateMemberAccessorsBuffer,
+                                        "));}}}};reference_any rfl::internal::invoke_{}(reference_any, array_view<reference_any>);",
+                                        privateAccessorName);
+
+                                format_to(
+                                        context->functionsArrayBuffer,
+                                        ".accessor=rfl::make_member_function_accessor<&rfl::internal::invoke_{}>(),}},",
+                                        privateAccessorName);
+                            }
+                            else
+                            {
+                                context->functionsArrayBuffer.append(".accessor=rfl::make_member_function_accessor<&::"_sv);
+                                append_reconstructed_type_name(
+                                        context->functionsArrayBuffer, clang_getCursorType(parentCursor), false);
+                                format_to(context->functionsArrayBuffer, "::{}>(),}},", functionName.value());
+                            }
                             ++context->functionCount;
                         }
                         return CXChildVisit_Continue;

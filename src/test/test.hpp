@@ -8,6 +8,10 @@ namespace test
     {
         [[rsl_reflect(rsl::test_attribute)]] int value;
         int get_value() { return value; }
+
+    protected:
+        int get_value_privately() { return value; }
+        int mul_value(int val) { return value *= val; }
     };
 
     namespace test2
