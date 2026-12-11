@@ -27,6 +27,8 @@ namespace test
                 int value;
             };
 
+            const nested_struct& get_other_value() const noexcept { return m_otherValue; }
+
         private:
             [[rsl_reflect(rsl::test_attribute)]] test_struct_v4 m_value;
             [[rsl_reflect(rsl::test_attribute)]] nested_struct m_otherValue;
