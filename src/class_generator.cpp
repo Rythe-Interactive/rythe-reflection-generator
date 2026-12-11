@@ -209,19 +209,89 @@ namespace rrg
             }
         }
 
-        //CXChildVisitResult generate_function_members(CXCursor cursor, rsl::pointer<class_context> context)
-        //{
-        //    if (clang_getCursorKind(cursor) == CXCursor_FieldDecl)
-        //    {
-        //        rsl::result<void> result = generate_function(context->contentBuffer, cursor); 
-        //        if (result.has_errors())
-        //        {
-        //            context->result = result.propagate();
-        //            return CXChildVisit_Break;
-        //        }
-        //    }
-        //    return CXChildVisit_Continue;
-        //}
+        void generate_member_functions(
+                CXCursor cursor,
+                rsl::dynamic_string& contentBuffer,
+                rsl::dynamic_string& staticDataStorageBuffer,
+                rsl::dynamic_string& privateMemberAccessorsBuffer)
+        {
+            struct member_functions_context
+            {
+                rsl::dynamic_string& staticDataStorageBuffer;
+                rsl::dynamic_string& privateMemberAccessorsBuffer;
+                rsl::dynamic_string functionsArrayBuffer{};
+                rsl::size_type functionCount = 0ull;
+            } memberFunctionsContext{ .staticDataStorageBuffer = staticDataStorageBuffer,
+                                      .privateMemberAccessorsBuffer = privateMemberAccessorsBuffer };
+
+            clang_visitChildren(
+                    cursor,
+                    [](CXCursor cursor, CXCursor, CXClientData ctx)
+                    {
+                        if (clang_getCursorKind(cursor) == CXCursor_CXXMethod)
+                        {
+                            member_functions_context* context = static_cast<member_functions_context*>(ctx);
+                            context->functionsArrayBuffer.append("{.name=\""_sv);
+                            const cx_string_view functionName(clang_getCursorSpelling(cursor));
+                            context->functionsArrayBuffer.append(functionName.value());
+                            context->functionsArrayBuffer.append("\"_sv,.attributes="_sv);
+                            generate_attribute_data(cursor, context->functionsArrayBuffer, context->staticDataStorageBuffer);
+                            context->functionsArrayBuffer.append(","_sv);
+
+                            const CX_CXXAccessSpecifier accessSpecifier = clang_getCXXAccessSpecifier(cursor);
+                            if (accessSpecifier != CX_CXXAccessSpecifier::CX_CXXInvalidAccessSpecifier)
+                            {
+                                context->functionsArrayBuffer.append(".access_spec=rfl::access_spec_type::"_sv);
+                                context->functionsArrayBuffer.append(get_access_specifier_spelling(accessSpecifier));
+                                context->functionsArrayBuffer.append("_access,"_sv);
+                            }
+
+                            //if (accessSpecifier == CX_CXXPrivate || accessSpecifier == CX_CXXProtected)
+                            //{
+                            //    rsl::dynamic_string fullParentName;
+                            //    append_reconstructed_type_name(fullParentName, clang_getCursorType(parentCursor), false);
+                            //    rsl::dynamic_string privateAccessorName =
+                            //            rsl::join_strings_with(rsl::split_string_at(fullParentName, ':', true), '_') + '_' +
+                            //            fieldName.value();
+
+                            //    format_to(context->privateMemberAccessorsBuffer,
+                            //            "template<>struct rfl::internal::private_accessor<&::{}::{}>::accessor{{friend reference_any "
+                            //            "get_{}(reference_any obj){{return "
+                            //            "make_reference_any(obj.cast<{}>()->*memberPtr);}}}};reference_any "
+                            //            "rfl::internal::get_{}(reference_any);",
+                            //            fullParentName, fieldName.value(), privateAccessorName, fullParentName, privateAccessorName);
+                            //    format_to(
+                            //            context->functionsArrayBuffer,
+                            //            ".accessor=rfl::make_data_member_accessor<&rfl::internal::get_{}>(),}},",
+                            //            privateAccessorName);
+                            //}
+                            //else
+                            //{
+                            //    context->functionsArrayBuffer.append(".accessor=rfl::make_data_member_accessor<&::"_sv);
+                            //    append_reconstructed_type_name(
+                            //            context->functionsArrayBuffer, clang_getCursorType(parentCursor), false);
+                            //    format_to(context->functionsArrayBuffer, "::{}>(),}},", fieldName.value());
+                            //}
+                            context->functionsArrayBuffer.append("},"_sv);
+                            ++context->functionCount;
+                        }
+                        return CXChildVisit_Continue;
+                    },
+                    &memberFunctionsContext);
+
+            if (memberFunctionsContext.functionCount != 0ull)
+            {
+                contentBuffer.append("functions_data");
+
+                staticDataStorageBuffer.append("constexpr static rfl::member_function functions_data[]={");
+                staticDataStorageBuffer.append(memberFunctionsContext.functionsArrayBuffer);
+                staticDataStorageBuffer.append("};"_sv);
+            }
+            else
+            {
+                contentBuffer.append("{}"_sv);
+            }
+        }
 
         rsl::result<rsl::id128> calculate_signature_hash(CXCursor cursor, signature_hash_cache& signatureHashCache)
         {
@@ -417,6 +487,8 @@ namespace rrg
         generate_attribute_data(cursor, classContentBuffer, classDataBuffer);
         classContentBuffer.append(";constexpr static array_view<const rrfl::data_member> fields="_sv);
         generate_data_members(cursor, classContentBuffer, classDataBuffer, contentBuffer);
+        classContentBuffer.append(";constexpr static array_view<const rrfl::member_function> functions="_sv);
+        generate_member_functions(cursor, classContentBuffer, classDataBuffer, contentBuffer);
         classContentBuffer.append(';');
 
         contentBuffer.append(classDataBuffer);
