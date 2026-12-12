@@ -7,3 +7,4 @@ src/rsl/obj
 *.sln
 .idea
 **/generated/**
+src/test/test_inputs.txt

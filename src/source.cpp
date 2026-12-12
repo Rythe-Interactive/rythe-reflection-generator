@@ -25,6 +25,15 @@ enum struct output_mode
     grouped,
 };
 
+enum struct input_mode
+{
+    invalid,
+    individual,
+    grouped,
+};
+
+static rsl::result<rsl::dynamic_array<rsl::dynamic_string>> get_input_files(const rsl::cli_parser& cli, input_mode inputMode);
+
 int main(int argc, char* argv[])
 {
     using namespace rsl::literals;
@@ -55,6 +64,9 @@ int main(int argc, char* argv[])
     cli.add_param("o", false, "  --{}=<path>\t\t\tTarget output folder of all generated files. Default value: \"generated/\"");
 
     cli.add_param("arg", false, "  --{}=\"<argument>\"\tAdditional argument to pass onto clang.");
+
+    cli.add_param("input-mode", false, "  --{}=<mode>\tSet the way input files should be interpreted. i=each input is a source file, g=each input is a file containing source file paths. Default value: \"i\"");
+    cli.add_param("im", false, "  --{}=<mode>\t\t\tSet the way input files should be interpreted. i=each input is a source file, g=each input is a file containing source file paths. Default value: \"i\"");
 
     cli.parse(argc, argv);
 
@@ -99,11 +111,36 @@ int main(int argc, char* argv[])
         return -1;
     }
 
+    input_mode inputMode = input_mode::invalid;
+    rsl::string_view inputModeParam = cli.get_param({ "input-mode", "im" }, "i");
+    if (inputModeParam.size() == 1ull)
+    {
+        if (inputModeParam[0] == 'i')
+        {
+            inputMode = input_mode::individual;
+        }
+        else if (inputModeParam[0] == 'g')
+        {
+            inputMode = input_mode::grouped;
+        }
+    }
+
+    if (inputMode == input_mode::invalid)
+    {
+        rlog::error("Input mode \"{}\" is invalid", inputModeParam);
+        return -1;
+    }
+
     const rsl::dynamic_string outputPath = rfs::standardize(cli.get_param({ "output", "o" }, "generated/"_sv));
 
-    // lazy deduplicate
-    const rsl::dynamic_array<rsl::string_view> files =
-            rsl::dynamic_array<rsl::string_view>::from_view(rsl::dynamic_set<rsl::string_view>::from_view(cli.pos_args()).view());
+    rsl::result<rsl::dynamic_array<rsl::dynamic_string>> getInputResult = get_input_files(cli, inputMode);
+    if (getInputResult.has_errors())
+    {
+        rsl::scoped_assert_on_error noAssert(false);
+        return rsl::narrowing_cast<int>(getInputResult.report_errors_and_resolve());
+    }
+
+    const rsl::dynamic_array<rsl::dynamic_string>& files = getInputResult.value();
 
     // lazy deduplicate
     const rsl::dynamic_array<rsl::string_view> pchFiles = rsl::dynamic_array<rsl::string_view>::from_view(
@@ -453,4 +490,32 @@ static void save_translation_unit(CXTranslationUnit translationUnit, const rfs::
     {
         rsl::log::error("Failed to save intermediate file \"{}\".", file.path());
     }
+}
+
+static rsl::result<rsl::dynamic_array<rsl::dynamic_string>> get_input_files(const rsl::cli_parser& cli, input_mode inputMode)
+{
+    // lazy deduplicate
+    rsl::dynamic_set inputSet = rsl::dynamic_set<rsl::string_view>::from_view(cli.pos_args());
+    rsl::dynamic_array<rsl::dynamic_string> files;
+
+    if (inputMode == input_mode::individual)
+    {
+        files = rsl::dynamic_array<rsl::dynamic_string>::from_view(inputSet.view());
+    }
+    else if (inputMode == input_mode::grouped)
+    {
+        for (auto input : inputSet)
+        {
+            rfs::view inputFile(input);
+            rsl::result<rsl::byte_view> readResult = inputFile.read();
+            if (readResult.has_errors())
+            {
+                return readResult.propagate();
+            }
+
+            files.append(rsl::split_string_at(readResult.value().cast<rsl::utf8>(), rsl::line_break{}, true));
+        }
+    }
+
+    return files;
 }

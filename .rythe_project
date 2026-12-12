@@ -9,19 +9,22 @@ local project = {
     },
     defines = { "RYTHE_INTERNAL", "RSL_NO_LOGGING_DEBUGBREAK" },
     additional_link_targets = { "libclang" },
-    pch_file_name = "./pch"
+    pch_file_name = "./pch",
+    exclude_files = { "**/generated/*" }
 }
 
 function project.init(proj, ctx)
+    local inputsFile = os.realpath(proj.location .. "/src/test/test_inputs.txt")
     proj.debug_args = {
         "--v",
         "--c",
         "--intermediates=\"$obj_path$\"",
-        "--arg=\"-isystem..\\..\\..\\libraries\\rythe\\rythe-standard-library\\src\"",
+        "--arg=\"-isystem../../../libraries/rythe/rythe-standard-library/src\"",
         "--arg=\"-std=c++23\"",
-        os.realpath(proj.location .. "/src/test/test.hpp")
+        "--im=g",
+        inputsFile
     }
-    
+    io.writefile(inputsFile, os.realpath(proj.location .. "/src/test/test.hpp"))
     return proj
 end
 
