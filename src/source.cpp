@@ -57,15 +57,15 @@ int main(int argc, char* argv[])
             "  --{}=<path>\tUse an intermediates folder to allow partial recompilation of changed files only.");
     cli.add_param("i", false, "  --{}=<path>\t\t\tUse an intermediates folder to allow partial recompilation of changed files only.");
 
-    cli.add_param("output-mode", false, "  --{}=<mode>\tSet the way --output should be interpreted. i=individual for each generated output relative to the source file, g=grouped output folder for all generated outputs. Default value: \"i\"");
+    cli.add_param("output-mode", false, "  --{}=<mode>\t\tSet the way --output should be interpreted. i=individual for each generated output relative to the source file, g=grouped output folder for all generated outputs. Default value: \"i\"");
     cli.add_param("om", false, "  --{}=<mode>\t\t\tSet the way --output should be interpreted. i=individual for each generated output relative to the source file, g=grouped output folder for all generated outputs. Default value: \"i\"");
 
     cli.add_param("output", false, "  --{}=<path>\t\tTarget output folder of all generated files. Default value: \"generated/\"");
     cli.add_param("o", false, "  --{}=<path>\t\t\tTarget output folder of all generated files. Default value: \"generated/\"");
 
-    cli.add_param("arg", false, "  --{}=\"<argument>\"\tAdditional argument to pass onto clang.");
+    cli.add_param("arg", false, "  --{}=\"<argument>\"\t\tAdditional argument to pass onto clang.");
 
-    cli.add_param("input-mode", false, "  --{}=<mode>\tSet the way input files should be interpreted. i=each input is a source file, g=each input is a file containing source file paths. Default value: \"i\"");
+    cli.add_param("input-mode", false, "  --{}=<mode>\t\tSet the way input files should be interpreted. i=each input is a source file, g=each input is a file containing source file paths. Default value: \"i\"");
     cli.add_param("im", false, "  --{}=<mode>\t\t\tSet the way input files should be interpreted. i=each input is a source file, g=each input is a file containing source file paths. Default value: \"i\"");
 
     cli.parse(argc, argv);
