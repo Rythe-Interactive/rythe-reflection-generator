@@ -13,7 +13,7 @@
 #include "reflection_generator.hpp"
 
 constexpr semver::version rrg_version(0, 0, 0, semver::prerelease::alpha, 0);
-constexpr bool debug_no_intermediates = true;
+constexpr bool debug_no_intermediates = RYTHE_CONFIGURATION == RYTHE_DEBUG_VALUE;
 
 static CXTranslationUnit load_translation_unit(CXIndex index, const rfs::view& file);
 static void save_translation_unit(CXTranslationUnit translationUnit, const rfs::view& file);
