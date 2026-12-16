@@ -111,4 +111,29 @@ namespace rrg
             contentBuffer.append(" const"_sv);
         }
     }
+
+    inline bool has_reflect_attribute(CXCursor cursor)
+    {
+        using namespace rsl::literals;
+        bool result = false;
+        clang_visitChildren(
+                cursor,
+                [](CXCursor cursor, CXCursor, CXClientData ctx)
+                {
+                    if (clang_isAttribute(clang_getCursorKind(cursor)))
+                    {
+                        if (cx_string_view(clang_getCursorSpelling(cursor)).value() == "rsl_reflect_attr"_sv)
+                        {
+                            (*static_cast<bool*>(ctx)) = true;
+                            return CXChildVisit_Break;
+                        }
+                        return CXChildVisit_Continue;
+                    }
+
+                    return CXChildVisit_Break;
+                },
+                &result);
+
+        return result;
+    }
 } // namespace rrg

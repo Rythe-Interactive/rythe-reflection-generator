@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rsl/filesystem>
 #include <rsl/utilities>
 
 #include <clang-c/Index.h>
@@ -25,4 +26,6 @@ namespace rrg
     rsl::result<void> generate_class_static_data(
             rsl::dynamic_string& contentBuffer,
             CXCursor cursor, rsl::array_view<const cx_string_view> scopes, signature_hash_cache& signatureHashCache);
+
+    rsl::result<void> generate_static_data(CXTranslationUnit translationUnit, const rfs::view& sourceFile, rfs::view& outputFile, rsl::dynamic_string& contentBuffer);
 }
