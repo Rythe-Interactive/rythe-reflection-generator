@@ -26,11 +26,11 @@ namespace rrg
             rsl::dynamic_array<scope>& scopes;
         };
 
-        void generate_scopes(rsl::dynamic_string& contentBuffer, rsl::array_view<scope> scopes)
+        void generate_scopes(rsl::dynamic_string& contentBuffer, rsl::dynamic_array<scope>& scopes)
         {
             if (scopes.is_empty())
             {
-                return;
+                scopes.push_back({ .spelling = {}, .isGenerated = false });
             }
 
             for (auto& scope : scopes)
@@ -64,6 +64,10 @@ namespace rrg
             contentBuffer.append("\"_sv,&::");
             for (auto& scope : scopes)
             {
+                if (scope.spelling.value().is_empty())
+                {
+                    continue;
+                }
                 contentBuffer.append(scope.spelling.value());
                 contentBuffer.append("::");
             }
@@ -94,6 +98,10 @@ namespace rrg
             contentBuffer.append("\"_sv,&::");
             for (auto& scope : scopes)
             {
+                if (scope.spelling.value().is_empty())
+                {
+                    continue;
+                }
                 contentBuffer.append(scope.spelling.value());
                 contentBuffer.append("::");
             }
@@ -154,11 +162,18 @@ namespace rrg
                 }
                 case CXCursor_Namespace:
                 {
+                    if (context->scopes.is_empty())
+                    {
+                        context->scopes.push_back({ .spelling = {}, .isGenerated = false });
+                    }
+
                     context->scopes.push_back({ .spelling = cx_string_view(clang_getCursorSpelling(cursor)), .isGenerated = false });
 
                     clang_visitChildren(cursor, [](CXCursor cursor, CXCursor, CXClientData ctx) {
                         return visit_translation_unit(cursor, { static_cast<generator_context*>(ctx) });
                     }, context.ptr);
+
+                    context->contentBuffer.append(".pop_namespace()"_sv);
 
                     context->scopes.pop_back();
 
